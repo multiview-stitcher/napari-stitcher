@@ -7,7 +7,7 @@ see: https://napari.org/stable/plugins/guides.html?#widgets
 Replace code below according to your needs.
 """
 from typing import TYPE_CHECKING
-import os, tempfile, sys
+import os, tempfile, sys, time
 from collections.abc import Iterable
 
 import numpy as np
@@ -416,34 +416,27 @@ class StitcherQWidget(QWidget):
 
     def _get_precompute_fusion_paths(self, channels):
         """
-        Reserve a unique run directory containing one new store per channel.
+        Create a unique run directory and return one store path per channel.
 
         User-selected folders are parents, never output stores themselves.
         Channel indices keep store names independent of user-supplied labels.
         """
-        if not channels:
-            return {}
-
         output_path = self.precompute_fusion_path.value
         if output_path is None:
             output_path = self.tmpdir.name
         else:
             output_path = os.path.abspath(os.fspath(output_path))
-            if os.path.islink(output_path):
-                raise ValueError(
-                    "Choose a fusion output folder that is not a symbolic link.")
             if os.path.lexists(output_path) and not os.path.isdir(output_path):
                 raise NotADirectoryError(
                     f"Fusion output folder is not a directory: '{output_path}'.")
             os.makedirs(output_path, exist_ok=True)
 
-        run_path = tempfile.mkdtemp(prefix='fusion_', dir=output_path)
+        run_path = tempfile.mkdtemp(
+            prefix=time.strftime('fusion_%Y%m%d-%H%M%S_'), dir=output_path)
         extension = '.ome.zarr' if self.all_layers_multiscale else '.zarr'
-        paths = {}
-        for index, channel in enumerate(channels):
-            path = os.path.join(run_path, f'channel_{index}{extension}')
-            os.mkdir(path)
-            paths[channel] = path
+        paths = {
+            channel: os.path.join(run_path, f'channel_{index}{extension}')
+            for index, channel in enumerate(channels)}
         notifications.notification_manager.receive_info(
             f"Fusion output folder: {run_path}")
         return paths

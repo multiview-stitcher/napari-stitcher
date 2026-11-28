@@ -9,18 +9,13 @@ Select the fused image layer(s) and press Ctrl/Command + S or use the `File > Sa
 ## Pre-computed fusion output
 
 With **Pre-compute fusion** enabled, **Fusion output folder** selects a parent
-directory, not the output store itself. Existing parent directories are allowed;
-missing ones are created. Each run creates a unique `fusion_...` subfolder,
-containing `channel_0.zarr`, `channel_1.zarr`, etc. Multiscale results use
-the `.ome.zarr` extension. Channel indices follow the loaded channel order.
-The run folder location is shown in a notification.
+folder, not the output store itself (missing folders are created). Each run
+writes to a new `fusion_<date>-<time>_<random>` subfolder containing
+`channel_0.zarr`, `channel_1.zarr`, etc. (`.ome.zarr` for multiscale results),
+following the loaded channel order. The run folder is shown in a notification.
 
-You can repeat fusion with the same parent folder: each run gets a separate
-folder and earlier results and unrelated files are not deleted or overwritten.
-Files and symbolic links cannot be selected as parent folders. All channel
-stores are reserved before fusion starts; an interrupted run may leave partial
-results in its own folder, without removing existing data.
+Existing files, including earlier fusion results, are never deleted or
+overwritten.
 
-Leave the parent folder empty to use temporary storage with the same per-run
-layout. Temporary results remain available while the widget is alive; save
-important results to a persistent location.
+Leave the folder empty to use temporary storage, which is removed when the
+widget is closed. Save important results to a persistent location.
