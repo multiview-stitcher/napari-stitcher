@@ -496,31 +496,63 @@ def test_precompute_fusion(precompute, make_napari_viewer):
     assert wdg.precompute_fusion_n_jobs.enabled == precompute
     wdg.run_fusion()
 
-    zarr_written = any(name.endswith('.zarr') for name in os.listdir(wdg.tmpdir.name))
+    zarr_written = any(Path(wdg.tmpdir.name).rglob('*.zarr'))
     assert zarr_written == precompute
 
 
-def test_precompute_fusion_uses_custom_path(tmp_path, make_napari_viewer):
+def test_precompute_fusion_output_folder(tmp_path, make_napari_viewer):
     """
-    User-selected fusion paths are the top-level pre-computed zarr stores.
+    The selected path is a parent folder: each run writes into a new
+    subfolder and existing data is never deleted or overwritten
+    (regression test for
+    https://github.com/multiview-stitcher/napari-stitcher/issues/29).
     """
     viewer = make_napari_viewer()
+    viewer.add_image(np.arange(64, dtype=np.uint8).reshape(8, 8))
     wdg = StitcherQWidget(viewer)
-    viewer.window.add_dock_widget(wdg)
-
-    D = 100
-    arr = np.random.randint(0, 255, (D, D), dtype=np.uint8)
-    viewer.add_image(arr[:, :D//2+D//10], translate=(0, 0), name='im1')
-    viewer.add_image(arr[:, D//2-D//10:], translate=(0, D//2-D//10), name='im2')
-
-    wdg.button_load_layers_all.clicked()
+    wdg.load_layers_all()
     wdg.precompute_fusion_n_jobs.value = 1
-    output_path = tmp_path / 'custom_fusion.zarr'
-    wdg.precompute_fusion_path.value = output_path
-    wdg.run_fusion()
 
-    assert output_path.exists()
-    assert not any(name.endswith('.zarr') for name in os.listdir(wdg.tmpdir.name))
+    # Existing user data, including something that looks like a zarr store
+    output_dir = tmp_path / 'existing.zarr'
+    (output_dir / 'input_images').mkdir(parents=True)
+    (output_dir / 'input_images' / 'original.czi').write_bytes(b'original')
+    (output_dir / '.zgroup').write_text('{"zarr_format": 2}')
+
+    def snapshot():
+        return {path.relative_to(output_dir): path.read_bytes()
+                for path in output_dir.rglob('*') if path.is_file()}
+
+    original = snapshot()
+    wdg.precompute_fusion_path.value = output_dir
+
+    with patch.object(
+            _stitcher_widget.fusion, 'fuse',
+            wraps=_stitcher_widget.fusion.fuse) as fuse:
+        wdg.run_fusion()
+        wdg.run_fusion()
+
+    # Existing data untouched
+    current = snapshot()
+    assert all(current.get(path) == data for path, data in original.items())
+
+    # Two separate run folders, nothing written to the temporary folder
+    runs = sorted(output_dir.glob('fusion_*'))
+    assert len(runs) == 2
+    assert all((run / 'channel_0.zarr').is_dir() for run in runs)
+    assert not any(Path(wdg.tmpdir.name).iterdir())
+
+    # multiview-stitcher deletes existing output stores unless told otherwise
+    for call in fuse.call_args_list:
+        assert call.kwargs['zarr_options']['overwrite'] is False
+
+    # A file is rejected as output folder and left untouched
+    output_file = tmp_path / 'original.czi'
+    output_file.write_bytes(b'original')
+    wdg.precompute_fusion_path.value = output_file
+    with pytest.raises(NotADirectoryError):
+        wdg.run_fusion()
+    assert output_file.read_bytes() == b'original'
 
 
 def test_precompute_fusion_job_options(make_napari_viewer):
