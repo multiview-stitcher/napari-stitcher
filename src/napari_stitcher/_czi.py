@@ -11,7 +11,7 @@ import xarray as xr
 from dask import delayed
 from multiview_stitcher import czi_utils, msi_utils, spatial_image_utils
 
-from . import _rgb
+from . import _rgb, _utils
 from ._cache import PIXELS
 
 logger = logging.getLogger(__name__)
@@ -189,6 +189,7 @@ def read_tiles(path, scene_index=0):
                     raise ValueError('Invalid CZI component bit count.')
                 sim.attrs[_rgb.COMPONENT_BITS] = component_bits
             msim = msi_utils.get_msim_from_sim(sim, scale_factors=[])
+            _utils.set_msim_units(msim, {d: 'micrometer' for d in sdims})
             msim.attrs[CACHE_TOKEN] = token
             if rgb:
                 _rgb.mark_rgb(msim, channel)

@@ -490,6 +490,7 @@ class StitcherQWidget(QWidget):
         self._chunk_grid = self.viewer.add_shapes(
             lines, shape_type='line', edge_color='cyan',
             edge_width=1.5 / self._camera.zoom,
+            units=layer.units[-2:],
             name='Chunk grid')
 
     def _update_overlay_widths(self, event=None):
@@ -536,6 +537,7 @@ class StitcherQWidget(QWidget):
             self._tile_outlines = self.viewer.add_shapes(
                 lines, shape_type='line', edge_color='yellow',
                 edge_width=1.5 / self._camera.zoom,
+                units=tuples[0][1]['units'],
                 name='Tile outlines')
         elif (len(lines) != len(self._tile_outlines.data)
               or any(not np.array_equal(old, new)
@@ -1193,6 +1195,9 @@ class StitcherQWidget(QWidget):
                 )
 
             rgb = _rgb.is_rgb(ch_msims[0])
+            source_sim = msi_utils.get_sim_from_msim(ch_msims[0])
+            _utils.set_msim_units(
+                mfused, source_sim.attrs.get(_utils.UNITS_KEY, {}))
             component_bits = msi_utils.get_sim_from_msim(
                 ch_msims[0]).attrs.get(_rgb.COMPONENT_BITS)
             if component_bits is not None:
@@ -1202,11 +1207,14 @@ class StitcherQWidget(QWidget):
             if rgb:
                 _rgb.mark_rgb(mfused, ch)
                 if self.precompute_fusion.value:
-                    zarr.open(fused_paths[ch], mode='a').attrs.update({
+                    rgb_attrs = {
                         _rgb.RGB_CHANNEL: ch,
                         'napari_stitcher_sample_order': list(
                             msi_utils.get_sim_from_msim(mfused).coords['c'].values),
-                    })
+                    }
+                    if component_bits is not None:
+                        rgb_attrs[_rgb.COMPONENT_BITS] = component_bits
+                    zarr.open(fused_paths[ch], mode='a').attrs.update(rgb_attrs)
             fused_data, fused_kwargs, _ = viewer_utils.create_image_layer_tuples_from_msim(
                 mfused,
                 colormap=None,
@@ -1224,7 +1232,11 @@ class StitcherQWidget(QWidget):
                 sdims = spatial_image_utils.get_spatial_dims_from_sim(sim)
                 squeeze_dims = [d for d in sim.dims if d not in sdims and sim.sizes[d] == 1]
                 fused_data = sim.squeeze(dim=squeeze_dims).data
-                fused_kwargs = {**fused_kwargs, 'multiscale': False}
+                fused_kwargs = {
+                    **fused_kwargs, 'multiscale': False,
+                    'units': _utils.get_sim_units(
+                        sim, [d for d in sim.dims if d not in squeeze_dims]),
+                }
 
             fused_layer = self.viewer.add_image(fused_data, **fused_kwargs)
 

@@ -11,7 +11,8 @@ import imagecodecs
 import numpy as np
 import pytest
 import tifffile
-from multiview_stitcher import czi_utils, msi_utils, param_utils
+import zarr
+from multiview_stitcher import czi_utils, msi_utils, param_utils, ngff_utils
 from multiview_stitcher import czifile_patch
 
 from napari_stitcher import _czi, _mosaic, _reader, _rgb, viewer_utils
@@ -84,6 +85,7 @@ def test_tile_outlines_stay_aligned_when_zooming(
     widget.show_chunk_grid.value = True
     grid = widget._chunk_grid
     grid_original = np.array(grid.data)
+    assert viewer.layers.extent.units is not None
     widget._update_tile_outlines()
     widget._update_tile_outlines()
     assert widget._tile_outlines is outlines
@@ -748,12 +750,14 @@ def test_widget_register_and_fuse_all_rgb_samples(
         monkeypatch, make_napari_viewer, tmp_path, precompute):
     from napari_stitcher import StitcherQWidget, _stitcher_widget
 
-    fake_czi(monkeypatch, tiles=2, channels=2)
+    fake_czi(monkeypatch, tiles=2, channels=2, dtype='uint16')
     viewer = make_napari_viewer()
     data, kwargs, _ = _reader.read_mosaic('synthetic.czi')[0]
     preview = viewer.add_image(data, **kwargs)
     widget = StitcherQWidget(viewer)
     widget.load_layers([preview])
+    for msim in widget.msims.values():
+        msim['scale0']['image'].attrs[_rgb.COMPONENT_BITS] = 14
     widget.precompute_fusion.value = precompute
     widget.precompute_fusion_path.value = tmp_path
     widget.precompute_fusion_n_jobs.value = 1
@@ -773,11 +777,81 @@ def test_widget_register_and_fuse_all_rgb_samples(
     assert len(viewer.layers) == 1
     widget.run_fusion()
     assert len(widget.fused_layers) == 2
+    assert viewer.layers.extent.units is not None
     for i, layer in enumerate(widget.fused_layers):
         assert layer.rgb
+        assert tuple(map(str, layer.units)) == ('micrometer', 'micrometer')
         data = layer.data[0] if layer.multiscale else layer.data
         np.testing.assert_array_equal(
             da.asarray(data).compute()[1, 1], np.array([11, 77, 203]) + i)
+    if precompute:
+        paths = list(tmp_path.glob('fusion_*/*.ome.zarr'))
+        assert len(paths) == 2
+        for path in paths:
+            reopened = viewer.open(str(path), plugin='napari-stitcher')
+            assert len(reopened) == 1
+            assert reopened[0].rgb
+            assert reopened[0].contrast_limits == [0, 16383]
+        assert viewer.layers.extent.units is not None
+
+
+@pytest.mark.parametrize('samples,times,zslices,bits', [
+    (3, 1, 1, None), (4, 1, 1, 14), (3, 2, 2, 14)])
+def test_reopen_rgb_ome_zarr(
+        monkeypatch, tmp_path, make_napari_viewer,
+        samples, times, zslices, bits):
+    fake_czi(monkeypatch, tiles=1, samples=samples, times=times,
+             zslices=zslices, dtype='uint16')
+    msim = next(iter(_czi.read_tiles('synthetic.czi').values()))
+    sim = msi_utils.get_sim_from_msim(msim)
+    path = str(tmp_path / 'rgb.ome.zarr')
+    ngff_utils.write_sim_to_ome_zarr(
+        sim.chunk({'c': 1}), path, overwrite=False, show_progressbar=False)
+    root = zarr.open_group(path, mode='a')
+    assert _reader.napari_get_reader(path) is None
+    root.attrs.update({
+        _rgb.RGB_CHANNEL: 'Bright',
+        'napari_stitcher_sample_order': list('RGBA'[:samples]),
+    })
+    if bits is not None:
+        root.attrs[_rgb.COMPONENT_BITS] = bits
+
+    viewer = make_napari_viewer()
+    preview_data, preview_kwargs, _ = _reader.read_mosaic('synthetic.czi')[0]
+    viewer.add_image(preview_data, **preview_kwargs)
+    assert _reader.napari_get_reader([path]) is _reader.read_rgb_ome_zarr
+    layers = viewer.open(path, plugin='napari-stitcher')
+    assert len(layers) == 1
+    layer = layers[0]
+    assert layer.name == 'Bright'
+    assert layer.rgb and layer.multiscale
+    assert all(isinstance(level, da.Array) for level in layer.data)
+    expected = sim.isel(t=0, drop=True) if times == 1 else sim
+    expected = expected.transpose(
+        *[d for d in expected.dims if d != 'c'], 'c')
+    np.testing.assert_array_equal(layer.data[0].compute(), expected.data.compute())
+    np.testing.assert_allclose(layer.scale[-2:], [0.5, 0.5])
+    assert tuple(map(str, layer.units[-2:])) == ('micrometer', 'micrometer')
+    assert viewer.layers.extent.units is not None
+    restored = viewer_utils.image_layer_to_msim(layer, viewer)
+    _, restored_kwargs, _ = _rgb.layer_tuple(restored, 'roundtrip')
+    assert restored_kwargs['units'] == tuple(map(str, layer.units))
+    if bits is not None:
+        assert layer.contrast_limits == [0, (1 << bits) - 1]
+
+
+def test_reopen_rgb_ome_zarr_rejects_mismatched_samples(monkeypatch, tmp_path):
+    fake_czi(monkeypatch, tiles=1)
+    msim = next(iter(_czi.read_tiles('synthetic.czi').values()))
+    path = str(tmp_path / 'invalid.ome.zarr')
+    ngff_utils.write_sim_to_ome_zarr(
+        msi_utils.get_sim_from_msim(msim), path, show_progressbar=False)
+    zarr.open_group(path, mode='a').attrs.update({
+        _rgb.RGB_CHANNEL: 'Bright',
+        'napari_stitcher_sample_order': list('RGBA'),
+    })
+    with pytest.raises(ValueError, match='sample count'):
+        _reader.read_rgb_ome_zarr(path)
 
 
 @pytest.mark.parametrize('samples,channels,times,zslices', [

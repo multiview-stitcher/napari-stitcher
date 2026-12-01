@@ -4,6 +4,8 @@ import numpy as np
 import xarray as xr
 from multiview_stitcher import msi_utils, spatial_image_utils
 
+from . import _utils
+
 RGB_CHANNEL = 'napari_stitcher_rgb_channel'
 AXES_KEY = 'napari_stitcher_axes'
 COMPONENT_BITS = 'napari_stitcher_component_bits'
@@ -81,6 +83,7 @@ def layer_tuple(msim, name, transform_key=None, multiscale=True):
         'translate': [origin[d] for d in sdims],
         'contrast_limits': image_contrast_limits(msim),
         'axis_labels': tuple(d for d in dims if d != 'c'),
+        'units': _utils.get_sim_units(sim, [d for d in dims if d != 'c']),
         'gamma': 1., 'blending': 'translucent',
         'metadata': {
             RGB_CHANNEL: channel_name(msim),

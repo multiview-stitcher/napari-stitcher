@@ -116,7 +116,9 @@ def image_layer_to_msim(l, viewer):
                     -(len(sdims) + 1):, -(len(sdims) + 1):],
             )
             sims.append(sim)
-        return _rgb.mark_rgb(msi_utils.get_msim_from_sims(sims), ch_name)
+        msim = _rgb.mark_rgb(msi_utils.get_msim_from_sims(sims), ch_name)
+        return _utils.set_msim_units(
+            msim, dict(zip(dims[:-1], map(str, l.units))))
 
     # Loading the layer from OME-Zarr directly
     # if the layer was read using napari-ome-zarr.
@@ -197,7 +199,7 @@ def image_layer_to_msim(l, viewer):
     msi_utils.set_affine_transform(
         msim, affine_xr, transform_key='affine_metadata')
 
-    return msim
+    return _utils.set_msim_units(msim, dict(zip(dims, map(str, l.units))))
 
 
 def add_image_layer_tuples_to_viewer(
@@ -355,6 +357,7 @@ def create_image_layer_tuples_from_msim(
         'cache': True,
         'blending': blending,
         'multiscale': True,
+        'units': _utils.get_sim_units(sim, sim.dims),
         'metadata': {'full_affine_transform': affine_transform_xr}
         if transform_key is not None else None,
         }
@@ -512,6 +515,8 @@ def create_shape_layer_tuples_from_msims(
         kwargs = {
             "shape_type": "line",
             "name": f"{layer_name_prefix}_{iview:03d}",
+            "units": _utils.get_sim_units(
+                sim, spatial_image_utils.get_spatial_dims_from_sim(sim)),
         }
         if edge_color is not None:
             kwargs["edge_color"] = edge_color

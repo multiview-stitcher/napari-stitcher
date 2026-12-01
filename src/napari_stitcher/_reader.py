@@ -6,7 +6,8 @@ implement multiple readers or even other plugin contributions. see:
 https://napari.org/stable/plugins/guides.html?#readers
 """
 
-from multiview_stitcher import msi_utils
+from multiview_stitcher import msi_utils, ngff_utils
+import zarr
 from multiview_stitcher.io import (
     read_mosaic_into_sims,
     get_number_of_scenes_in_mosaic,
@@ -15,7 +16,7 @@ from multiview_stitcher.io import (
 
 from pathlib import Path
 
-from napari_stitcher import viewer_utils, _czi, _mosaic, _rgb
+from napari_stitcher import viewer_utils, _czi, _mosaic, _rgb, _utils
 
 
 def napari_get_reader(path):
@@ -42,9 +43,44 @@ def napari_get_reader(path):
     # otherwise we return the *function* that can read ``path``.
     if path.endswith(".czi"):
         return read_mosaic
+    elif (Path(path).is_dir() and path.rstrip("\\/").endswith(".ome.zarr")
+          and _rgb.RGB_CHANNEL in zarr.open_group(path, mode='r').attrs):
+        return read_rgb_ome_zarr
     else:
         return None
-    
+
+
+def read_rgb_ome_zarr(path):
+    """Reopen Stitcher RGB exports without splitting their pixel samples."""
+    paths = [path] if isinstance(path, str) else path
+    layers = []
+    for path in paths:
+        attrs = zarr.open_group(path, mode='r').attrs
+        msim = ngff_utils.read_msim_from_ome_zarr(path, array_backend='dask')
+        order = attrs['napari_stitcher_sample_order']
+        if order not in [list('RGB'), list('RGBA')]:
+            raise ValueError(f'Unsupported RGB sample order: {order!r}.')
+        sim = msi_utils.get_sim_from_msim(msim)
+        if sim.sizes['c'] != len(order):
+            raise ValueError('RGB sample count does not match stored sample order.')
+        msim = msim.map_over_datasets(lambda ds: ds.assign_coords(c=order))
+        units = {
+            axis['name']: axis['unit']
+            for axis in attrs['multiscales'][0]['axes'] if 'unit' in axis}
+        _utils.set_msim_units(msim, units)
+        if _rgb.COMPONENT_BITS in attrs:
+            for key in msi_utils.get_sorted_scale_keys(msim):
+                msim[key]['image'].attrs[_rgb.COMPONENT_BITS] = (
+                    attrs[_rgb.COMPONENT_BITS])
+        _rgb.mark_rgb(msim, attrs[_rgb.RGB_CHANNEL])
+        data, kwargs, kind = _rgb.layer_tuple(msim, attrs[_rgb.RGB_CHANNEL])
+        if _rgb.COMPONENT_BITS not in attrs and 'omero' in attrs:
+            windows = [ch['window'] for ch in attrs['omero']['channels']]
+            kwargs['contrast_limits'] = [
+                min(w['start'] for w in windows),
+                max(w['end'] for w in windows)]
+        layers.append((data, kwargs, kind))
+    return layers
 
 def read_mosaic(path, scene_index=None, show_tiles=False):
     """

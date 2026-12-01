@@ -99,6 +99,20 @@ pixel values, including files using high/low-byte preprocessing.
 To keep fusion lazy as well as reading, uncheck **Pre-compute fusion**. With it
 enabled, fusion writes all samples to disk before adding the result to napari.
 
+To reopen a fused RGB `.ome.zarr` directory, choose the **napari-stitcher**
+reader (restart napari after updating the plugin). It recognizes the RGB marker
+saved by Stitcher and returns one lazy, multiscale RGB/RGBA layer, including for
+previously exported stores. The generic **napari-ome-zarr** reader instead
+interprets the stored sample axis as separate scalar channels.
+Unmarked OME-Zarr datasets still use their usual reader; three acquisition
+channels are not automatically treated as RGB.
+
+CZI previews, editing tiles, overlays and fused images declare their spatial
+units as micrometers, matching the fusion's OME-Zarr metadata. Reopened RGB
+exports retain the stored spatial units. This avoids mixed pixel/micrometer
+warnings when displaying them together. Unrelated pixel-only layers can still
+cause napari's inconsistent-units warning.
+
 For scripts that need individual tile layers instead of a preview:
 
 ```python

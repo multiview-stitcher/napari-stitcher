@@ -9,7 +9,7 @@ import xarray as xr
 from multiview_stitcher import fusion, msi_utils, spatial_image_utils
 from multiview_stitcher.io import METADATA_TRANSFORM_KEY
 
-from . import _czi, _rgb
+from . import _czi, _rgb, _utils
 
 MOSAIC_KEY = 'napari_stitcher_mosaic'
 
@@ -124,6 +124,10 @@ class Mosaic:
                 + (('time',) if sims[0].sizes['t'] > 1 else ())
                 + tuple(sdims)),
             'gamma': 1., 'blending': 'translucent',
+            'units': _utils.get_sim_units(
+                sims[0],
+                (['c'] if len(self.channels) > 1 else [])
+                + (['t'] if sims[0].sizes['t'] > 1 else []) + sdims),
             'metadata': {
                 MOSAIC_KEY: self,
                 _rgb.AXES_KEY: (
