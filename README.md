@@ -23,6 +23,23 @@ A napari plugin for stitching large multi-positioning datasets in 2/3D+t using [
 5. Stitching = registration (refining the positions, optional) + fusion (joining the tiles into a single image).
 6. The registration result is shown in the viewer and the fused channels are added as new layers.
 
+### CZI mosaic preview
+
+Open a CZI with the **napari-stitcher** reader, open **Plugins >
+napari-stitcher > Stitcher**, then click **Load layers: Selected** or **All**.
+The mosaic remains one multiscale image layer; registration and fusion use its
+original source tiles.
+
+Under **Display**, enable **Show tile outlines** for acquisition-tile boundaries
+or **Show chunk grid** for highest-resolution preview chunks. Both are off by
+default. Manual positioning is optional and uses selected tiles through
+**Advanced: manual tile positioning**, with explicit **Apply changes** and
+**Cancel** buttons.
+
+See [loading images](docs/loading.md) and
+[manual positioning](docs/prearrangement.md) for the workflow and current
+editing controls.
+
 ## Demo
 
 https://github.com/user-attachments/assets/8773e49f-af18-4ff3-ab2f-2a5f1b1cadf2

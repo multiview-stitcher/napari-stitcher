@@ -13,7 +13,9 @@ from multiview_stitcher.io import (
     METADATA_TRANSFORM_KEY,
 )
 
-from napari_stitcher import viewer_utils
+from pathlib import Path
+
+from napari_stitcher import viewer_utils, _czi, _mosaic, _rgb
 
 
 def napari_get_reader(path):
@@ -44,9 +46,10 @@ def napari_get_reader(path):
         return None
     
 
-def read_mosaic(path, scene_index=None):
+def read_mosaic(path, scene_index=None, show_tiles=False):
     """
-    Read in tiles as layers.
+    Read a lazy mosaic preview, retaining independent source tiles in metadata.
+    Set show_tiles=True to return individual tile layers instead.
     
     Take a path or list of paths and return a list of LayerData tuples.
 
@@ -84,17 +87,21 @@ def read_mosaic(path, scene_index=None):
                 "options": {"min": 0, "max": N_scenes - 1},
             },
         )["scene_index"]
-    else:
+    elif scene_index is None:
         scene_index = 0
 
-    sims = read_mosaic_into_sims(paths[0], scene_index=scene_index)
-
-    msims = [msi_utils.get_msim_from_sim(sim, scale_factors=[])
-             for sim in sims]
+    tiles = _czi.read_tiles(paths[0], scene_index=scene_index)
+    if not show_tiles:
+        mosaic = _mosaic.Mosaic(
+            tiles, Path(paths[0]).stem,
+            preview_source=(paths[0], scene_index))
+        return [mosaic.layer_tuple()]
+    msims = list(tiles.values())
 
     out_layers = viewer_utils.create_image_layer_tuples_from_msims(
         msims,
         transform_key=METADATA_TRANSFORM_KEY,
+        contrast_limits=_rgb.image_contrast_limits(msims[0]),
         data_as_array=False)
 
     return out_layers
