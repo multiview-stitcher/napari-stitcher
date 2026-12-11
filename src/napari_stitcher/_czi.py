@@ -93,7 +93,20 @@ def _read_plane(path, index, slices=None, token=None):
 
 
 def _channel_names(path):
-    channels = czi_utils.get_czi_channel_names(path)
+    metadata = czi_utils.open_czi(path).metadata(raw=False)
+    entries = metadata['ImageDocument']['Metadata']['Information'][
+        'Image']['Dimensions']['Channels']['Channel']
+    if isinstance(entries, dict):
+        entries = [entries]
+    channels = []
+    for index, entry in enumerate(entries):
+        name = entry.get('Name')
+        if not name:
+            name = entry.get('Id') or f'Channel {index}'
+            logger.warning(
+                'CZI channel %d in %s has no Name; using %r.',
+                index, path, name)
+        channels.append(name)
     if len(set(channels)) != len(channels):
         channels = [
             f'{name} [{index}]' for index, name in enumerate(channels)]

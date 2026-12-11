@@ -20,9 +20,15 @@ from napari_stitcher._cache import PixelCache
 
 
 def fake_czi(monkeypatch, *, samples=3, channels=1, tiles=2, times=1,
-             scenes=1, dtype='uint8', tile_size=8, zslices=1):
+             scenes=1, dtype='uint8', tile_size=8, zslices=1,
+             channel_metadata=None):
     entries, reads = [], []
     dtype = np.dtype(dtype)
+    if channel_metadata is None:
+        channel_metadata = [
+            {'Name': f'channel_{i}'} for i in range(channels)]
+        if channels == 1:
+            channel_metadata = channel_metadata[0]
     for scene, tile, channel, time, z in product(
             range(scenes), range(tiles), range(channels),
             range(times), range(zslices)):
@@ -56,14 +62,38 @@ def fake_czi(monkeypatch, *, samples=3, channels=1, tiles=2, times=1,
         filtered_subblock_directory=entries,
         subblock_directory=entries,
         metadata=lambda **kwargs: {
-            'ImageDocument': {'Metadata': {'Information': {'Image': {}}}}}))
+            'ImageDocument': {'Metadata': {'Information': {'Image': {
+                'Dimensions': {'Channels': {
+                    'Channel': channel_metadata}}}}}}}))
     monkeypatch.setattr(czi_utils, 'get_spacing_from_czi',
                         lambda path: {'z': 2., 'y': 0.5, 'x': 0.5})
-    monkeypatch.setattr(czi_utils, 'get_czi_channel_names',
-                        lambda path: [f'channel_{i}' for i in range(channels)])
     monkeypatch.setattr(_reader, 'get_number_of_scenes_in_mosaic',
                         lambda path: scenes)
     return reads
+
+
+@pytest.mark.parametrize('samples', [1, 3])
+@pytest.mark.parametrize('metadata,expected', [
+    ({'Name': 'Brightfield', 'Id': 'Channel:1'}, ['Brightfield']),
+    ({'Id': 'Channel:1', 'Fluor': 'TL Brightfield', 'PixelType': 'Bgr24'},
+     ['Channel:1']),
+    ({}, ['Channel 0']),
+    ([{'Name': 'DAPI'}, {'Name': '', 'Id': 'Channel:2'},
+      {'Name': None}], ['DAPI', 'Channel:2', 'Channel 2']),
+    ([{'Name': 'Dye'}, {'Name': 'Dye'}], ['Dye [0]', 'Dye [1]']),
+])
+def test_czi_optional_channel_names(monkeypatch, samples, metadata, expected):
+    reads = fake_czi(
+        monkeypatch, samples=samples, channels=len(expected), tiles=1,
+        channel_metadata=metadata)
+    tiles = _czi.read_tiles('synthetic.czi')
+    assert list(tiles) == [f'tile_000 :: {name}' for name in expected]
+    assert not reads
+    for name, msim in zip(expected, tiles.values()):
+        sim = msi_utils.get_sim_from_msim(msim)
+        assert list(sim.coords['c'].values) == (
+            list('RGB') if samples == 3 else [name])
+        assert _rgb.is_rgb(msim) == (samples == 3)
 
 
 @pytest.mark.parametrize('samples', [1, 3])
@@ -597,11 +627,11 @@ def test_zstd1_czi_reads_real_compressed_byte_planes_lazily(
         filtered_subblock_directory=[entry],
         metadata=lambda **kwargs: {
             'ImageDocument': {'Metadata': {'Information': {'Image': {
-                'ComponentBitCount': 14 if dtype == 'uint16' else 8}}}}}))
+                'ComponentBitCount': 14 if dtype == 'uint16' else 8,
+                'Dimensions': {'Channels': {
+                    'Channel': {'Name': 'Bright'}}}}}}}}))
     monkeypatch.setattr(czi_utils, 'get_spacing_from_czi',
                         lambda path: {'y': .5, 'x': .5})
-    monkeypatch.setattr(czi_utils, 'get_czi_channel_names',
-                        lambda path: ['Bright'])
     with patch.object(_czi, '_decode_zstd1',
                       wraps=_czi._decode_zstd1) as decode:
         tiles = _czi.read_tiles('compressed.czi')

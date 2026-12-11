@@ -15,6 +15,12 @@ preview**, rather than one image layer per tile. The original tiles, acquisition
 channels and positions remain separate internally. Multiple acquisition channels
 can be selected using the preview's leading channel slider.
 
+CZI channel names are optional. If a channel has no non-empty `Name`, the reader
+uses its metadata `Id` (for example, `Channel:1`), or `Channel N` with a zero-based
+index when no ID is available, and logs a warning. Duplicate labels receive
+index suffixes to keep acquisition channels distinct from each other and from
+RGB pixel samples.
+
 Choose **napari-stitcher** when napari asks which reader to use. Open **Plugins >
 napari-stitcher > Stitcher**, then load the preview using **Load layers:
 Selected** or **All** in the Stitcher widget.
