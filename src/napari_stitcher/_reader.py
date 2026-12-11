@@ -6,14 +6,17 @@ implement multiple readers or even other plugin contributions. see:
 https://napari.org/stable/plugins/guides.html?#readers
 """
 
-from multiview_stitcher import msi_utils
+from multiview_stitcher import msi_utils, ngff_utils
+import zarr
 from multiview_stitcher.io import (
     read_mosaic_into_sims,
     get_number_of_scenes_in_mosaic,
     METADATA_TRANSFORM_KEY,
 )
 
-from napari_stitcher import viewer_utils
+from pathlib import Path
+
+from napari_stitcher import viewer_utils, _czi, _mosaic, _rgb, _utils
 
 
 def napari_get_reader(path):
@@ -40,13 +43,49 @@ def napari_get_reader(path):
     # otherwise we return the *function* that can read ``path``.
     if path.endswith(".czi"):
         return read_mosaic
+    elif (Path(path).is_dir() and path.rstrip("\\/").endswith(".ome.zarr")
+          and _rgb.RGB_CHANNEL in zarr.open_group(path, mode='r').attrs):
+        return read_rgb_ome_zarr
     else:
         return None
-    
 
-def read_mosaic(path, scene_index=None):
+
+def read_rgb_ome_zarr(path):
+    """Reopen Stitcher RGB exports without splitting their pixel samples."""
+    paths = [path] if isinstance(path, str) else path
+    layers = []
+    for path in paths:
+        attrs = zarr.open_group(path, mode='r').attrs
+        msim = ngff_utils.read_msim_from_ome_zarr(path, array_backend='dask')
+        order = attrs['napari_stitcher_sample_order']
+        if order not in [list('RGB'), list('RGBA')]:
+            raise ValueError(f'Unsupported RGB sample order: {order!r}.')
+        sim = msi_utils.get_sim_from_msim(msim)
+        if sim.sizes['c'] != len(order):
+            raise ValueError('RGB sample count does not match stored sample order.')
+        msim = msim.map_over_datasets(lambda ds: ds.assign_coords(c=order))
+        units = {
+            axis['name']: axis['unit']
+            for axis in attrs['multiscales'][0]['axes'] if 'unit' in axis}
+        _utils.set_msim_units(msim, units)
+        if _rgb.COMPONENT_BITS in attrs:
+            for key in msi_utils.get_sorted_scale_keys(msim):
+                msim[key]['image'].attrs[_rgb.COMPONENT_BITS] = (
+                    attrs[_rgb.COMPONENT_BITS])
+        _rgb.mark_rgb(msim, attrs[_rgb.RGB_CHANNEL])
+        data, kwargs, kind = _rgb.layer_tuple(msim, attrs[_rgb.RGB_CHANNEL])
+        if _rgb.COMPONENT_BITS not in attrs and 'omero' in attrs:
+            windows = [ch['window'] for ch in attrs['omero']['channels']]
+            kwargs['contrast_limits'] = [
+                min(w['start'] for w in windows),
+                max(w['end'] for w in windows)]
+        layers.append((data, kwargs, kind))
+    return layers
+
+def read_mosaic(path, scene_index=None, show_tiles=False):
     """
-    Read in tiles as layers.
+    Read a lazy mosaic preview, retaining independent source tiles in metadata.
+    Set show_tiles=True to return individual tile layers instead.
     
     Take a path or list of paths and return a list of LayerData tuples.
 
@@ -84,17 +123,21 @@ def read_mosaic(path, scene_index=None):
                 "options": {"min": 0, "max": N_scenes - 1},
             },
         )["scene_index"]
-    else:
+    elif scene_index is None:
         scene_index = 0
 
-    sims = read_mosaic_into_sims(paths[0], scene_index=scene_index)
-
-    msims = [msi_utils.get_msim_from_sim(sim, scale_factors=[])
-             for sim in sims]
+    tiles = _czi.read_tiles(paths[0], scene_index=scene_index)
+    if not show_tiles:
+        mosaic = _mosaic.Mosaic(
+            tiles, Path(paths[0]).stem,
+            preview_source=(paths[0], scene_index))
+        return [mosaic.layer_tuple()]
+    msims = list(tiles.values())
 
     out_layers = viewer_utils.create_image_layer_tuples_from_msims(
         msims,
         transform_key=METADATA_TRANSFORM_KEY,
+        contrast_limits=_rgb.image_contrast_limits(msims[0]),
         data_as_array=False)
 
     return out_layers

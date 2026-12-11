@@ -13,6 +13,18 @@ from napari.utils import progress
 
 
 NAPARI_OME_ZARR_PLUGIN = 'napari-ome-zarr'
+UNITS_KEY = 'napari_stitcher_units'
+
+
+def get_sim_units(sim, dims):
+    units = sim.attrs.get(UNITS_KEY, {})
+    return tuple(units.get(dim, 'pixel') for dim in dims)
+
+
+def set_msim_units(msim, units):
+    for key in msi_utils.get_sorted_scale_keys(msim):
+        msim[key]['image'].attrs[UNITS_KEY] = dict(units)
+    return msim
 
 
 class TemporarilyDisabledWidgets(object):
