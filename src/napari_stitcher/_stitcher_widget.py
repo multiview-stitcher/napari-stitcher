@@ -11,6 +11,7 @@ import os, tempfile, sys, time
 from collections.abc import Iterable
 
 import numpy as np
+import dask.array as da
 import napari
 from packaging.version import Version
 
@@ -768,15 +769,17 @@ class StitcherQWidget(QWidget):
                 self.visualization_type_rbuttons.value == CHOICE_REGISTERED):
             self._capture_layer_transforms_to_msims()
 
+        fused_layer_tuples = {}
         for _, ch in enumerate(channels):
 
             # Select msims for the current channel
             ch_msims = [msim for _, msim in self.msims.items()
                         if ch in msi_utils.get_sim_from_msim(msim).coords['c']]
 
-            # Select the requested timepoints at the msim level
+            # Select the channel and requested timepoints at the msim level
             ch_msims = [msi_utils.multiscale_sel_coords(msim,
-                        {'t': [msi_utils.get_sim_from_msim(msim).coords['t'][it]
+                        {'c': [ch],
+                         't': [msi_utils.get_sim_from_msim(msim).coords['t'][it]
                                 for it in range(self.times_slider.value[0] + 1,
                                                 self.times_slider.value[1] + 1)]})
                         for msim in ch_msims]
@@ -836,9 +839,41 @@ class StitcherQWidget(QWidget):
                 fused_data = sim.squeeze(dim=squeeze_dims).data
                 fused_kwargs = {**fused_kwargs, 'multiscale': False}
 
-            fused_layer = self.viewer.add_image(fused_data, **fused_kwargs)
+            fused_layer_tuples[ch] = (fused_data, fused_kwargs)
 
+        # RGB inputs → recombine the fused R, G, B channels into an RGB layer
+        if all(viewer_utils.is_rgb_layer(l) for l in self.input_layers):
+            fused_layer_tuples = {'rgb': self._stack_rgb_layer_tuples(
+                fused_layer_tuples)}
+
+        for fused_data, fused_kwargs in fused_layer_tuples.values():
+            fused_layer = self.viewer.add_image(fused_data, **fused_kwargs)
             self.fused_layers.append(fused_layer)
+
+
+    def _stack_rgb_layer_tuples(self, ch_layer_tuples):
+        """
+        Stack fused single-channel layer data along a trailing color axis
+        (ordered R, G, B) and return (data, kwargs) for an RGB layer.
+        """
+        ch_data = [ch_layer_tuples[ch][0] for ch in viewer_utils.RGB_CHANNELS]
+        kwargs = dict(ch_layer_tuples[viewer_utils.RGB_CHANNELS[0]][1])
+
+        if kwargs['multiscale']:
+            data = [da.stack([d[level].data for d in ch_data], axis=-1)
+                    for level in range(len(ch_data[0]))]
+        else:
+            data = da.stack(ch_data, axis=-1)
+
+        for k in ['colormap', 'gamma']:
+            kwargs.pop(k)
+        kwargs.update(
+            name='fused',
+            rgb=True,
+            contrast_limits=self.input_layers[0].contrast_limits,
+        )
+
+        return data, kwargs
 
 
     def reset(self):
@@ -867,8 +902,8 @@ class StitcherQWidget(QWidget):
 
         if 'c' in reference_sim.coords.keys():
             self.reg_ch_picker.choices = np.unique([
-                _utils.get_str_unique_to_ch_from_sim_coords(msi_utils.get_sim_from_msim(msim).coords)
-                for l_name, msim in self.msims.items()])
+                str(c) for msim in self.msims.values()
+                for c in msi_utils.get_sim_from_msim(msim).coords['c'].values.flat])
             self.reg_ch_picker.value = self.reg_ch_picker.choices[0]
 
         for w in self.reg_config_widgets + self.fusion_config_widgets + [self.button_stitch, self.button_fuse]:
@@ -922,6 +957,13 @@ class StitcherQWidget(QWidget):
             )
             return
 
+        n_rgb = sum(viewer_utils.is_rgb_layer(l) for l in layers)
+        if 0 < n_rgb < len(layers):
+            raise ValueError(
+                'Cannot stitch RGB and non-RGB layers together. '
+                'Load either only RGB or only non-RGB layers.'
+            )
+
         self.input_layers = layers
         self.layers_selection.choices = sorted([l.name for l in layers])
 
@@ -929,8 +971,9 @@ class StitcherQWidget(QWidget):
         for l in self.input_layers:
             msim = viewer_utils.image_layer_to_msim(l, self.viewer)
             
-            # Reject layers with more than one channel ('c' is always a dim now)
-            if msim['scale0/image'].sizes.get('c', 1) > 1:
+            # Reject layers with more than one channel ('c' is always a dim now),
+            # except RGB layers whose colors are stitched as R, G, B channels
+            if msim['scale0/image'].sizes.get('c', 1) > 1 and not viewer_utils.is_rgb_layer(l):
                 notifications.notification_manager.receive_info(
                     "Layer '%s' has more than one channel. Consider splitting the stack (right click on layer -> 'Split Stack')." %l.name
                 )
