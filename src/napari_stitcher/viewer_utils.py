@@ -40,6 +40,8 @@ def get_layer_dims(l, viewer):
 
     if isinstance(ldata, xr.DataArray):
         dims = list(ldata.dims)
+        if is_rgb_layer(l):
+            dims = dims[:-1] # remove color dim
 
     # infer dimensions for images loaded with napari-aicsimageio
     elif 'aicsimage' in l.metadata:
@@ -49,10 +51,18 @@ def get_layer_dims(l, viewer):
         dims = [dim for dim in dims if dim not in ['c']] # remove channel dim
 
     else:
-        ndim = len(ldata.shape)
-        dims = ['t', 'z', 'y', 'x'][-ndim:]
+        # l.ndim excludes the color dim of RGB layers
+        dims = ['t', 'z', 'y', 'x'][-l.ndim:]
 
     return dims
+
+
+def is_rgb_layer(l):
+    """Whether l is an RGB(A) image layer (Labels layers have no rgb attribute)."""
+    return getattr(l, 'rgb', False)
+
+
+RGB_CHANNELS = ['R', 'G', 'B']
 
 
 def set_msims_affine_transforms_from_viewer(viewer, msims, transform_key):
@@ -66,6 +76,24 @@ def set_msims_affine_transforms_from_viewer(viewer, msims, transform_key):
         affine = param_utils.affine_to_xaffine(viewer_affine, t_coords=t_coords)
         msi_utils.set_affine_transform(
             msim, affine, transform_key=transform_key)
+
+
+def _get_layer_data_as_dask(l, ldata, dims, ch_name):
+    """
+    Return (dask array, dims, c_coords) for one resolution level of a layer.
+
+    The color axis of RGB(A) layers becomes a leading 'c' dim with
+    coordinates R, G, B (alpha is dropped).
+    """
+    data = ldata.data if isinstance(ldata, xr.DataArray) else ldata
+    if not isinstance(data, da.Array):
+        data = da.from_array(data)
+
+    if is_rgb_layer(l):
+        data = da.moveaxis(data[..., :len(RGB_CHANNELS)], -1, 0)
+        return data, ['c'] + dims, RGB_CHANNELS
+
+    return data, dims, [ch_name]
 
 
 def image_layer_to_msim(l, viewer):
@@ -109,12 +137,15 @@ def image_layer_to_msim(l, viewer):
         # All levels cover the same physical region, so coarser levels have
         # proportionally larger pixel sizes. Compute the per-level scale from
         # the shape ratio between the finest (level 0) and each level.
-        finest_spatial_shape = np.array(l.data[0].shape[-len(sdims):], dtype=float)
-        for ldata in l.data:
-            level_spatial_shape = np.array(ldata.shape[-len(sdims):], dtype=float)
-            level_scale_factors = finest_spatial_shape / level_spatial_shape
+        def get_spatial_shape(ldata):
+            shape = ldata.shape[:-1] if is_rgb_layer(l) else ldata.shape
+            return np.array(shape[-len(sdims):], dtype=float)
 
-            if isinstance(ldata, xr.DataArray):
+        finest_spatial_shape = get_spatial_shape(l.data[0])
+        for ldata in l.data:
+            level_scale_factors = finest_spatial_shape / get_spatial_shape(ldata)
+
+            if isinstance(ldata, xr.DataArray) and not is_rgb_layer(l):
                 # xarray-backed multiscale (e.g. from napari-aicsimageio)
                 xim_sdims = spatial_image_utils.get_spatial_dims_from_sim(ldata)
                 c_coord = _utils.get_layer_c_coord(l, ldata)
@@ -129,16 +160,16 @@ def image_layer_to_msim(l, viewer):
                 )
             else:
                 # Raw array (numpy/dask) multiscale
-                data = ldata if isinstance(ldata, da.Array) \
-                    else da.from_array(ldata)
+                data, data_dims, c_coords = _get_layer_data_as_dask(
+                    l, ldata, dims, ch_name)
                 sim = spatial_image_utils.get_sim_from_array(
                     data,
-                    dims=dims,
+                    dims=data_dims,
                     scale={dim: l.scale[-(len(sdims) - j)] * level_scale_factors[j]
                            for j, dim in enumerate(sdims)},
                     translation={dim: t for dim, t
                                  in zip(sdims, l.translate[-len(sdims):])},
-                    c_coords=[ch_name],
+                    c_coords=c_coords,
                 )
             sims.append(sim)
 
@@ -150,18 +181,16 @@ def image_layer_to_msim(l, viewer):
 
     elif msim is None:
         # Single-scale layer
-        ldata = l.data
-        data = ldata.data if isinstance(ldata, xr.DataArray) else ldata
-        if not isinstance(data, da.Array):
-            data = da.from_array(data)
+        data, data_dims, c_coords = _get_layer_data_as_dask(
+            l, l.data, dims, ch_name)
 
         sim = spatial_image_utils.get_sim_from_array(
             data,
-            dims=dims,
+            dims=data_dims,
             scale={dim: s for dim, s in zip(sdims, l.scale[-len(sdims):])},
             translation={dim: t for dim, t
                          in zip(sdims, l.translate[-len(sdims):])},
-            c_coords=[ch_name],
+            c_coords=c_coords,
         )
         msim = msi_utils.get_msim_from_sim(sim, scale_factors=[])
 
