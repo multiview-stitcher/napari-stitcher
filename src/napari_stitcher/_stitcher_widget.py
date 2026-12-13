@@ -84,7 +84,10 @@ class StitcherQWidget(QWidget):
                 self.button_load_layers_all,
                 ]
                     )
-        self.layers_selection = widgets.Select(choices=[])
+        self.layers_selection = widgets.Select(
+            choices=[], label='Loaded tiles:',
+            tooltip='Select source tiles here, not in napari\'s layer list. '
+                    'Use Ctrl/Shift to select multiple tiles.')
         self.layers_selection.native.setMinimumHeight(60)
         self.layers_selection.native.setMaximumHeight(110)
         self.load_layers_box = widgets.VBox(widgets=\
@@ -174,8 +177,9 @@ class StitcherQWidget(QWidget):
                     'of the mosaic preview.')
         self.edit_tiles = widgets.Button(
             text='Edit tile positions...',
-            tooltip='Select tiles in the loaded tile list first. Opens only '
-                    'those tiles and their channel partners for positioning.')
+            tooltip='Edit selected source tiles and their channel partners. '
+                    'If no tiles are selected in Loaded tiles, opens a tile '
+                    'chooser; the mosaic can remain a single preview layer.')
         self.apply_tile_edits = widgets.Button(text='Apply changes')
         self.cancel_tile_edits = widgets.Button(text='Cancel')
         self.tile_edit_actions = widgets.HBox(
@@ -555,12 +559,28 @@ class StitcherQWidget(QWidget):
     def _start_tile_editing(self):
         if self._mosaic_layer is None or self._edit_snapshot is not None:
             return
+        if not self.layers_selection.value:
+            selection = widgets.request_values(
+                title='Select source tiles (Ctrl/Shift for multiple).\n'
+                      'Their channel partners are included automatically.',
+                parent=self,
+                tiles={
+                    'widget_type': 'Select',
+                    'label': 'Source tiles:',
+                    'value': [],
+                    'options': {'choices': self.layers_selection.choices},
+                })
+            if selection is None:
+                return
+            if not selection['tiles']:
+                notifications.show_info(
+                    'No tiles selected. Select one or more source tiles '
+                    'in Stitcher\'s Loaded tiles list to edit.')
+                return
+            self.layers_selection.value = selection['tiles']
         selected = {
             _utils.get_str_unique_to_view_from_layer_name(name)
             for name in self.layers_selection.value}
-        if not selected:
-            notifications.show_info('Select tiles in the loaded tile list to edit.')
-            return
         self._edit_snapshot = {
             name: msim.copy(deep=True) for name, msim in self.msims.items()
             if _utils.get_str_unique_to_view_from_layer_name(name) in selected}

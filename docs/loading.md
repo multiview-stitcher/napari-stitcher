@@ -44,9 +44,12 @@ the preview into the widget. Showing boundaries does not require editing mode.
   Registered fusion requires valid registrations for every selected timepoint.
 
 Manual positioning is optional and lives under **Advanced: manual tile
-positioning**. Select tiles in the loaded tile list, then click **Edit tile
-positions...**. Only selected tiles and their channel partners become image
-layers. **Apply changes** saves their positions; **Cancel** discards the editing
+positioning**. Click **Edit tile positions...** to choose individual source
+tiles, even though napari shows one composite layer. Alternatively, preselect
+tiles in **Loaded tiles** at the top of the Stitcher widget, not napari's layer
+list, before clicking the button. Use Ctrl/Shift to select multiple tiles.
+Only selected tiles and their channel partners become image layers.
+**Apply changes** saves their positions; **Cancel** discards the editing
 session, including registered-position edits across timepoints. Applying without
 moving anything, or cancelling, restores the existing preview without rebuilding
 its pyramid. Registration, fusion, and dataset loading are disabled during editing.

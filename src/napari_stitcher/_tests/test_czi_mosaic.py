@@ -166,6 +166,60 @@ def test_tile_outlines_remain_on_top(monkeypatch, make_napari_viewer):
     assert viewer.layers[0] is widget._tile_outlines
 
 
+@pytest.mark.parametrize('samples', [1, 3])
+@pytest.mark.parametrize('selection', ['tiles', 'cancel', 'empty'])
+def test_edit_tile_positions_prompts_for_source_tiles(
+        monkeypatch, make_napari_viewer, samples, selection):
+    from magicgui import widgets
+    from napari_stitcher import StitcherQWidget, _stitcher_widget
+
+    fake_czi(monkeypatch, samples=samples, tiles=3, channels=2)
+    viewer = make_napari_viewer()
+    data, kwargs, _ = _reader.read_mosaic('synthetic.czi')[0]
+    preview = viewer.add_image(data, **kwargs)
+    widget = StitcherQWidget(viewer)
+    widget.load_layers([preview])
+    widget.tile_editing_group.setChecked(True)
+    preview_data = preview.data
+    selected_names = list(widget.layers_selection.choices[::4])
+    dialogs = []
+
+    def choose_tiles(dialog):
+        dialogs.append(dialog)
+        selector = dialog['tiles']
+        assert selector.choices == widget.layers_selection.choices
+        assert not selector.value
+        if selection == 'tiles':
+            for index in (0, 4):
+                selector.native.item(index).setSelected(True)
+        return selection != 'cancel'
+
+    monkeypatch.setattr(widgets.Dialog, 'exec', choose_tiles)
+    with patch.object(_stitcher_widget.notifications, 'show_info') as notify:
+        widget.edit_tiles.clicked()
+        assert len(dialogs) == 1
+        if selection == 'empty':
+            notify.assert_called_once()
+        else:
+            notify.assert_not_called()
+
+    if selection == 'tiles':
+        assert widget.layers_selection.value == selected_names
+        assert {layer.name for layer in widget._editing_layers} == {
+            f'tile_{tile:03d} :: channel_{channel}'
+            for tile in (0, 2) for channel in (0, 1)}
+        assert not preview.visible
+        widget.cancel_tile_edits.clicked()
+    else:
+        assert not widget.layers_selection.value
+        assert widget._edit_snapshot is None
+        assert widget.button_load_layers_all.enabled
+    assert not widget._editing_layers
+    assert len(viewer.layers) == 1
+    assert preview.visible
+    assert preview.data is preview_data
+
+
 @pytest.mark.parametrize('action,moved', [
     ('apply', False), ('cancel', False), ('cancel', True)])
 @pytest.mark.parametrize('registered', [False, True])
@@ -189,8 +243,6 @@ def test_selected_tile_editing_restores_preview_without_rebuilding(
     before = {name: msim.copy(deep=True) for name, msim in widget.msims.items()}
     preview_data = preview.data
     with patch.object(widget, '_refresh_mosaic') as refresh:
-        widget.edit_tiles.clicked()
-        assert not widget._editing_layers
         widget.layers_selection.value = [widget.layers_selection.choices[0]]
         widget.edit_tiles.clicked()
         assert len(widget._editing_layers) == 2

@@ -32,9 +32,10 @@ original source tiles.
 
 Under **Display**, enable **Show tile outlines** for acquisition-tile boundaries
 or **Show chunk grid** for highest-resolution preview chunks. Both are off by
-default. Manual positioning is optional and uses selected tiles through
-**Advanced: manual tile positioning**, with explicit **Apply changes** and
-**Cancel** buttons.
+default. For manual positioning, enable **Advanced: manual tile positioning**
+and click **Edit tile positions...** to choose source tiles without splitting
+the preview layer. Use **Apply changes** to save positions or **Cancel** to
+discard edits.
 
 See [loading images](docs/loading.md) and
 [manual positioning](docs/prearrangement.md) for the workflow and current
