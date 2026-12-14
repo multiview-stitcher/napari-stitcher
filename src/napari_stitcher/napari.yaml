@@ -35,8 +35,8 @@ contributions:
       title: Make Stitcher Mosaic
   readers:
     - command: napari-stitcher.get_reader
-      accepts_directories: false
-      filename_patterns: ['*.czi']
+      accepts_directories: true
+      filename_patterns: ['*.czi', '*.ome.zarr']
   writers:
     - command: napari-stitcher.write_multiple
       layer_types: ['image+']

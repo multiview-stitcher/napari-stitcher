@@ -29,7 +29,7 @@ dependencies = [
     "joblib",
     "magicgui",
     "multiscale_spatial_image",
-    "multiview-stitcher[czi,itk-elastix]>=0.1.59",
+    "multiview-stitcher[czi,itk-elastix]>=0.1.63",
     "napari",
     "numpy >=1.18",
     "qtpy",
@@ -37,6 +37,7 @@ dependencies = [
     "tifffile >=2022.7.28",
     "tqdm",
     "xarray",
+    "zarr",
 ]
 dynamic = ["version"]
 

@@ -20,6 +20,57 @@ from multiview_stitcher.sample_data import (
 import pytest
 
 
+@pytest.mark.parametrize('shutdown', ['close', 'delete', 'viewer'])
+def test_widget_shutdown_disconnects_callbacks(
+        make_napari_viewer, shutdown):
+    from qtpy.QtCore import QCoreApplication, QEvent
+
+    viewer = make_napari_viewer()
+    layer = viewer.add_image(np.zeros((8, 8), dtype=np.uint8))
+    widget = StitcherQWidget(viewer)
+    viewer.window.add_dock_widget(widget)
+    widget.load_layers([layer])
+    camera = widget._camera
+    with (
+        patch.object(viewer.dims.events.current_step, 'disconnect',
+                     wraps=viewer.dims.events.current_step.disconnect) as dims,
+        patch.object(camera.events.zoom, 'disconnect',
+                     wraps=camera.events.zoom.disconnect) as zoom,
+        patch.object(layer.events, 'disconnect',
+                     wraps=layer.events.disconnect) as layers,
+    ):
+        if shutdown == 'close':
+            widget.close()
+        elif shutdown == 'viewer':
+            viewer.close()
+        else:
+            widget.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        dims.assert_any_call(widget.update_viewer_transformations)
+        zoom.assert_any_call(widget._update_overlay_widths)
+        layers.assert_any_call(widget.watch_layer_changes)
+        # A second cleanup must not access any deleted Qt controls.
+        widget._disconnect_callbacks()
+
+
+def test_compact_widget_layout(make_napari_viewer, qtbot):
+    viewer = make_napari_viewer()
+    widget = StitcherQWidget(viewer)
+    qtbot.addWidget(widget)
+    widget.show()
+
+    assert widget.minimumSizeHint().width() <= 400
+    widget.resize(400, 800)
+    qtbot.wait(50)
+    controls = [
+        widget.visualization_type_rbuttons,
+        widget.show_tile_outlines,
+        widget.show_chunk_grid,
+    ]
+    for previous, following in zip(controls, controls[1:]):
+        assert previous.native.geometry().bottom() < following.native.y()
+
+
 def test_data_loading_while_plugin_open(make_napari_viewer):
 
     # make viewer and add an image layer using our fixture
@@ -66,6 +117,8 @@ def test_stitcher_q_widget_integrated(make_napari_viewer):
     # Check that parameters are visualised
 
     # First, view 0 is not shifted
+    assert len(viewer.layers) == 1
+    assert len(stitcher_widget.msims) > 1
     assert np.allclose(
         np.eye(ndim + 1),
         viewer.layers[0].affine.affine_matrix[-(ndim+1):, -(ndim+1):])
@@ -73,10 +126,10 @@ def test_stitcher_q_widget_integrated(make_napari_viewer):
     # Toggle showing the registrations
     stitcher_widget.visualization_type_rbuttons.value=_stitcher_widget.CHOICE_REGISTERED
 
-    # Make sure view 0 is shifted now
-    assert not np.allclose(
-        np.eye(ndim + 1),
-        viewer.layers[1].affine.affine_matrix[-(ndim+1):, -(ndim+1):])
+    # Tile transforms remain internal; the preview is one composite layer.
+    assert all(
+        'affine_registered' in msim['scale0']
+        for msim in stitcher_widget.msims.values())
 
     # Run fusion
     # stitcher_widget.button_fuse.clicked()
@@ -219,7 +272,7 @@ def test_fusion_without_registration(make_napari_viewer):
 
     # Run stitching
     stitcher_widget.run_fusion()
-    assert len(viewer.layers) == 3
+    assert len(viewer.layers) == 2
 
     #check that fusion can also be run twice
     stitcher_widget.run_fusion()
