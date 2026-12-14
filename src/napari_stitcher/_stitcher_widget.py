@@ -441,6 +441,20 @@ class StitcherQWidget(QWidget):
             f"Fusion output folder: {run_path}")
         return paths
 
+    def _get_source_colormap(self, ch):
+        """
+        Return the colormap of the first input layer belonging to channel `ch`,
+        or None if no such layer exists.
+        """
+        for l in self.input_layers:
+            msim = self.msims.get(l.name)
+            if msim is None:
+                continue
+            if isinstance(l, Image) and \
+                    ch in msi_utils.get_sim_from_msim(msim).coords['c']:
+                return l.colormap
+        return None
+
     def _get_precompute_fusion_batch_options(self):
         """
         Return joblib batch options for direct-to-Zarr fusion.
@@ -822,7 +836,7 @@ class StitcherQWidget(QWidget):
 
             fused_data, fused_kwargs, _ = viewer_utils.create_image_layer_tuples_from_msim(
                 mfused,
-                colormap=None,
+                colormap=self._get_source_colormap(ch),
                 name_prefix='fused',
             )[0]
 

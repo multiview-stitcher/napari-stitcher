@@ -693,3 +693,34 @@ def test_use_layer_resolution(use_layer_res, make_napari_viewer):
     else:
         assert all(n > 1 for n in n_scales), \
             f"expected multiscale reg inputs, got {n_scales}"
+
+
+def test_fused_layers_inherit_source_colormap(make_napari_viewer):
+    """
+    Fused layers take the colormap of the source layers of their channel.
+    """
+    viewer = make_napari_viewer()
+    wdg = StitcherQWidget(viewer)
+    viewer.window.add_dock_widget(wdg)
+
+    sims = generate_tiled_dataset(ndim=2, N_t=1, N_c=2,
+            tile_size=30, tiles_x=2, tiles_y=1, tiles_z=1, overlap=5, zoom=1)
+    msims = [msi_utils.get_msim_from_sim(sim, scale_factors=[]) for sim in sims]
+    layer_tuples = viewer_utils.create_image_layer_tuples_from_msims(
+        msims, transform_key=METADATA_TRANSFORM_KEY)
+
+    # assign a distinct colormap per channel
+    ch_cmaps = {}
+    for lt in layer_tuples:
+        ch = str(lt[0][0].coords['c'].values.flat[0])
+        if ch not in ch_cmaps:
+            ch_cmaps[ch] = ['magenta', 'cyan'][len(ch_cmaps)]
+        viewer.add_image(lt[0], **{**lt[1], 'colormap': ch_cmaps[ch]})
+
+    wdg.button_load_layers_all.clicked()
+    wdg.precompute_fusion.value = False
+    wdg.run_fusion()
+
+    assert len(wdg.fused_layers) == 2
+    for fl, ch in zip(wdg.fused_layers, wdg.reg_ch_picker.choices):
+        assert fl.colormap.name == ch_cmaps[ch]

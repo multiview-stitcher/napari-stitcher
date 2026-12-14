@@ -282,7 +282,7 @@ def create_image_layer_tuples_from_msim(
         elif 'RFP' in ch_name:
             colormap = 'red'
         else:
-            colormap = 'gray',
+            colormap = 'gray'
 
     if name_prefix is None:
         name = ch_name
