@@ -246,6 +246,60 @@ def test_vanilla_layers_2D_no_time(make_napari_viewer):
     wdg.run_fusion()
 
 
+@pytest.mark.parametrize("precompute", [True, False])
+@pytest.mark.parametrize("multiscale", [False, True])
+def test_rgb_layers(multiscale, precompute, make_napari_viewer):
+    """RGB layers are stitched as R, G, B channels and fused into an RGB layer."""
+
+    viewer = make_napari_viewer()
+
+    D = 100
+    im = (np.random.random((D, D, 3)) * 255).astype(np.uint8)
+    im1 = im[:, :D//2+D//10]
+    im2 = im[:, D//2-D//10:]
+    if multiscale:
+        im1, im2 = [im1, im1[::2, ::2]], [im2, im2[::2, ::2]]
+
+    l1 = viewer.add_image(im1, rgb=True, name='im1', multiscale=multiscale)
+    l2 = viewer.add_image(im2, rgb=True, name='im2', multiscale=multiscale,
+                          translate=(0, D//2-D//10))
+
+    wdg = StitcherQWidget(viewer)
+    viewer.window.add_dock_widget(wdg)
+
+    wdg.button_load_layers_all.clicked()
+
+    # input layers are left untouched
+    assert list(viewer.layers) == [l1, l2]
+    assert set(wdg.reg_ch_picker.choices) == {'R', 'G', 'B'}
+
+    wdg.run_registration()
+    wdg.precompute_fusion.value = precompute
+    wdg.run_fusion()
+
+    assert len(wdg.fused_layers) == 1
+    fused = wdg.fused_layers[0]
+    assert fused.rgb and fused.multiscale == multiscale
+
+    fused_data = np.asarray(fused.data[0] if multiscale else fused.data)
+    assert fused_data.squeeze().shape == im.shape
+    # fused colors match the input (away from the tile overlap)
+    assert np.allclose(fused_data.squeeze()[:, :D//4], im[:, :D//4], atol=1)
+
+
+def test_mixed_rgb_and_non_rgb_layers_raise(make_napari_viewer):
+
+    viewer = make_napari_viewer()
+
+    viewer.add_image(np.zeros((10, 10, 3), dtype=np.uint8), rgb=True, name='rgb')
+    viewer.add_image(np.zeros((10, 10), dtype=np.uint8), name='gray')
+
+    wdg = StitcherQWidget(viewer)
+
+    with pytest.raises(ValueError, match='RGB'):
+        wdg.load_layers(viewer.layers)
+
+
 def test_load_layers_filters_non_image_layers(make_napari_viewer):
     viewer = make_napari_viewer()
 
